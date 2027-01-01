@@ -119,7 +119,7 @@ class StudioTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        base = Path(tmp.name)
+        base = Path(tmp.name).resolve()
         for name, path in [
             ("HOME", base),
             ("REFS", base / "Recordings"),
