@@ -1,0 +1,34 @@
+{
+  "repo": "openbmb/VoxCPM2",
+  "revision": "7936080b41163874f38610f46f438e2c0757f9fd",
+  "files": {
+    "README.md": {
+      "size": 7903,
+      "git_blob": "8d79f2bfb65aef510fe19cf67113bbaef976e8bf"
+    },
+    "audiovae.pth": {
+      "size": 376951122,
+      "sha256": "94b5d51e107e0507d4acc976cfdadb64edd6fd06d1f751dadbf2fd1594274bf1"
+    },
+    "config.json": {
+      "size": 4336,
+      "git_blob": "792f1c223ed607f9e508c0a0deb15dd9532483be"
+    },
+    "model.safetensors": {
+      "size": 4580080592,
+      "sha256": "f7f964cfa9da23653baec6e6f7750719977ad944ed9f95fe52fe3a620506891d"
+    },
+    "special_tokens_map.json": {
+      "size": 1632,
+      "git_blob": "8619dda6f3eb6d60d0a1bb274820054e46f41699"
+    },
+    "tokenizer.json": {
+      "size": 3676772,
+      "git_blob": "41a5c2a8dba4058dd1ad73fb898abf5e4f64f0f9"
+    },
+    "tokenizer_config.json": {
+      "size": 5059,
+      "git_blob": "fecf4cdae73b57053cac2ad34c67febbe4e4f08b"
+    }
+  }
+}

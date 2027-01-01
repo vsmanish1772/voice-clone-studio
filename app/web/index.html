@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Voice Clone Studio</title>
+  <link rel="stylesheet" href="/style.css" />
+  <script src="/microphone.js" defer></script>
+  <script src="/lab.js" defer></script>
+  <body>
+    <header>
+      <div class="wrap">
+        <div class="logo">
+          <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
+            <rect x="0" y="0" width="32" height="32" rx="9" fill="#7069ff" />
+            <path
+              d="M7 14v5m4.5-9v12M16 6v20m4.5-15v10M25 14v4"
+              stroke="white"
+              stroke-width="2.6"
+              stroke-linecap="round"
+            /></svg
+          >Voice Clone Studio
+        </div>
+        <nav>
+          <button data-page="compare" class="active">Compare</button
+          ><button data-page="prompter">Record</button><button data-page="library">Recordings</button
+          ><button data-page="history">History</button>
+        </nav>
+        <div class="local"><i></i><span id="connection">Local session</span></div>
+      </div>
+    </header>
+    <main class="wrap">
+      <section id="compare">
+        <div class="heading">
+          <div>
+            <h1>Voice comparison</h1>
+            <p id="context">Choose a reference and compare the same line across models.</p>
+          </div>
+          <button class="outline" id="fresh"><b data-icon="plus"></b>New comparison</button>
+        </div>
+        <div class="columns">
+          <article class="card" id="drop">
+            <div class="line">
+              <h2><b data-icon="mic"></b>Reference voice</h2>
+              <button id="replace" class="text" data-import hidden>
+                <b data-icon="upload"></b>Import audio</button
+              ><button class="text" id="capture"><b data-icon="mic"></b>Record voice</button>
+            </div>
+            <div id="empty">
+              <button data-import class="drop">
+                <b data-icon="upload"></b><strong>Drop an audio file or browse</strong
+                ><small>WAV, M4A, MP3 and more · 3 min / 64 MB</small>
+              </button>
+            </div>
+            <div id="editor" hidden>
+              <div class="line">
+                <select id="reference" aria-label="Reference recording"></select
+                ><button id="trim" class="mini">Trim</button>
+              </div>
+              <div id="referencePlayer"></div>
+              <div id="cut" hidden>
+                <label>From <input id="begin" type="number" step=".01" min="0" /> s</label
+                ><label>To <input id="end" type="number" step=".01" min="3" /> s</label
+                ><small>3–30 seconds</small>
+              </div>
+              <div class="line">
+                <label for="transcript">Exact words in the excerpt</label><span id="saved"></span>
+              </div>
+              <textarea
+                id="transcript"
+                rows="2"
+                maxlength="1200"
+                placeholder="Type what you said in the selected recording."
+              ></textarea>
+            </div>
+          </article>
+          <article class="card script">
+            <div class="line">
+              <h2><b data-icon="text"></b>Test script</h2>
+              <select id="lang" aria-label="Script language">
+                <option value="en">English</option>
+                <option value="hi">Hindi</option>
+                <option value="auto">Auto detect</option>
+              </select>
+            </div>
+            <div class="writing">
+              <textarea
+                id="script"
+                aria-label="Text to generate"
+                maxlength="500"
+                spellcheck="true"
+                placeholder="Write a new line for each model to read…"
+              ></textarea>
+              <div class="line"><span id="estimate"></span><span id="count"></span></div>
+            </div>
+            <label class="consent"
+              ><input type="checkbox" id="consent" />This is my voice or I have permission to clone
+              it.</label
+            >
+            <div class="line">
+              <button id="options" class="mini">
+                <b data-icon="sliders"></b><span>3 models</span>
+              </button>
+              <button id="generate" class="primary">
+                <b data-icon="wave"></b><span>Generate takes</span>
+              </button>
+            </div>
+            <div id="choices" hidden></div>
+            <small id="reason" role="status"></small>
+          </article>
+        </div>
+        <div class="line resultTitle">
+          <h2 id="roomTitle">Listening room</h2>
+          <div class="actions">
+            <span id="status" role="status"></span
+            ><a id="export" hidden class="outline" title="Download all generated WAVs in a ZIP" download
+              ><b data-icon="download"></b>Download all</a
+            ><button id="blind" aria-pressed="false" class="outline">
+              <b data-icon="eye"></b><span>Blind test</span>
+            </button>
+          </div>
+        </div>
+        <article id="results"></article>
+        <div class="line foot">
+          <span>OmniVoice is for noncommercial use only.</span
+          ><span id="timing">Times include model loading.</span>
+        </div>
+      </section>
+      <section id="library" hidden>
+        <div class="heading">
+          <div>
+            <h1>Recordings</h1>
+            <p>Keep each delivery as a separate reference. Originals stay on this device.</p>
+          </div>
+          <button class="primary" data-import><b data-icon="upload"></b>Import audio</button>
+        </div>
+        <article id="recordList"></article>
+      </section>
+      <section id="history" hidden>
+        <div class="heading">
+          <div>
+            <h1>History</h1>
+            <p>Revisit past comparisons with their original excerpt, script and favorite.</p>
+          </div>
+          <button class="outline" id="favorites" aria-pressed="false">
+            <b data-icon="star"></b>Favorites
+          </button>
+        </div>
+        <article id="historyList"></article>
+      </section>
+      <section id="prompter" hidden>
+        <div class="heading">
+          <div>
+            <h1>Recording scripts</h1>
+            <p>Press Record take, wait for the first highlight, then read the script aloud.</p>
+          </div>
+          <button class="outline" id="pmHelp">Recording tips</button>
+        </div>
+        <div id="pmNotes" hidden>
+          Find a quiet spot. Select a microphone or use the default input. Keep a consistent distance
+          and pause briefly after the last word. Stop, listen, then save. The guide can finish before
+          you do. Capture ends when you press Stop, hide the tab or reach 30 seconds. You can also use
+          Voice Memos and import the recordings later.
+        </div>
+        <div class="pmGrid">
+          <article class="pmMenu">
+            <div id="pmTop"><strong>Take list</strong><small id="pmProgress"></small></div>
+            <div id="pmList"></div>
+            <div class="pmFoot">Short on time? Record 01–03, then 07 for a listening check.</div>
+          </article>
+          <div class="pmBody">
+            <div id="pmBoard">
+              <div class="pmBar">
+                <button id="pmName" title="Copy memo name"></button>
+                <div>
+                  <button id="pmLess" aria-label="Smaller text">A−</button
+                  ><button id="pmMore" aria-label="Larger text">A+</button
+                  ><button id="pmFocus">Focus</button>
+                </div>
+              </div>
+              <div id="pmRead"></div>
+              <div class="pmBar pmTools">
+                <div>
+                  <button id="pmStart">▶ Start guide</button
+                  ><button id="pmReset" aria-label="Reset guide" title="Reset">↺</button>
+                </div>
+                <span id="pmTime"></span
+                ><label
+                  ><input
+                    id="pmSpeed"
+                    type="range"
+                    min="90"
+                    max="200"
+                    step="5"
+                    aria-label="Words per minute" /><span id="pmWpm"></span
+                ></label>
+              </div>
+              <div id="micBox">
+                <div class="micRow">
+                  <button id="micRecord" type="button">
+                    <span id="micDot"></span><span id="micAction">Record take</span>
+                  </button>
+                  <select id="micDevice" aria-label="Microphone">
+                    <option value="">Default microphone</option>
+                  </select>
+                  <span id="micGauge" aria-hidden="true"><span id="micLevel"></span></span>
+                  <span id="micClock">0:00 / 0:30</span>
+                  <button id="micSave" type="button" hidden>Save take</button>
+                </div>
+                <div class="micRow" id="micReview" hidden>
+                  <audio controls id="micAudio" preload="metadata" aria-label="Review take"></audio>
+                  <a id="micFile" download>Download WAV</a>
+                  <button type="button" id="micDiscard">Discard</button>
+                </div>
+                <div id="micMessage" role="status"></div>
+              </div>
+              <div id="pmLine"></div>
+            </div>
+            <div class="pmCue"><strong id="pmStyle"></strong><span id="pmDirection"></span></div>
+            <div class="line pmBottom">
+              <button class="outline" id="pmCopy">Copy transcript</button
+              ><label><input type="checkbox" id="pmDone" /> Recorded</label
+              ><button class="primary" id="pmNext">Next take →</button>
+            </div>
+            <p id="pmStatus" role="status">
+              The optional pace guide starts after a silent three-second count.
+            </p>
+          </div>
+        </div>
+        <div class="pmGuide">
+          <strong>After recording</strong> Saved takes appear in Recordings. Check the transcript before
+          generating. Use the same test script for every comparison. Keep 07 separate so you can compare
+          the generated line against your own reading.
+        </div>
+      </section>
+      <footer>
+        <b data-icon="lock"></b>Audio stays on this computer · Label shared clips as AI-generated
+      </footer>
+    </main>
+    <input id="files" type="file" accept="audio/*,.m4a,.wav,.mp3,.caf,.aiff,.flac" multiple hidden />
+    <div role="status" id="toast" hidden></div>
+  </body>
+</html>

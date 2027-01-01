@@ -1,0 +1,92 @@
+[
+  [
+    "01-Natural",
+    "Everyday voice",
+    "First take",
+    145,
+    "Speak as if you’re telling a friend what happened. Let your accent and pauses come through.",
+    [
+      "I was halfway to the station",
+      "when I heard someone call my name.",
+      "I turned around, and there was my neighbour,",
+      "holding the keys I’d left in the door."
+    ]
+  ],
+  [
+    "02-Hook",
+    "A lively hook",
+    "Same words",
+    165,
+    "Start with a little more energy. Pause just before the last line.",
+    [
+      "I was halfway to the station",
+      "when I heard someone call my name.",
+      "I turned around, and there was my neighbour,",
+      "holding the keys I’d left in the door."
+    ]
+  ],
+  [
+    "03-Reflective",
+    "Looking back",
+    "Same words",
+    120,
+    "Slow down and picture the street. Smile at the last detail.",
+    [
+      "I was halfway to the station",
+      "when I heard someone call my name.",
+      "I turned around, and there was my neighbour,",
+      "holding the keys I’d left in the door."
+    ]
+  ],
+  [
+    "04-Explainer",
+    "Clear explainer",
+    "Extra",
+    140,
+    "Explain each step as if someone is following along.",
+    [
+      "Start with a clean glass.",
+      "Add a handful of ice, then squeeze in half a lemon.",
+      "Pour the sparkling water slowly.",
+      "That’s how you keep the bubbles."
+    ]
+  ],
+  [
+    "05-Dry",
+    "Dry humour",
+    "Extra",
+    145,
+    "Say the opening line seriously and take a breath before the punchline.",
+    [
+      "I bought a notebook to get organised.",
+      "I wrote down everything I had to do this week.",
+      "Now the first thing on my list",
+      "is to find that notebook."
+    ]
+  ],
+  [
+    "06-Question",
+    "Questions",
+    "Extra",
+    140,
+    "Ask the questions as if you expect an answer.",
+    [
+      "Have you tried that little bakery on the corner?",
+      "The one with the blue door?",
+      "I went in for a coffee and walked out",
+      "with a whole bag of warm bread."
+    ]
+  ],
+  [
+    "07-Real-Check",
+    "Listening check",
+    "Never used for cloning",
+    145,
+    "Read this once naturally. Compare your reading with a clone of this line generated from another take.",
+    [
+      "The first train leaves at six.",
+      "If we take the shortcut through the park,",
+      "we’ll have just enough time to pick up coffee on the way."
+    ]
+  ]
+]
