@@ -24,7 +24,9 @@ def main():
         default="start",
         nargs="?",
     )
-    parser.add_argument("models", nargs="*", metavar="MODEL", help="omni, vox, qwen or all")
+    parser.add_argument(
+        "models", nargs="*", metavar="MODEL", help="omni, vox, qwen, qwen-cpu, qwen-cuda or all"
+    )
     parser.add_argument("--no-open", action="store_true")
     parser.add_argument(
         "--packages-only", action="store_true", help="Install dependencies without weights"
@@ -33,10 +35,29 @@ def main():
     a = parser.parse_args()
     if a.models and a.action not in ("setup", "verify", "probe"):
         parser.error("Model names apply to setup, probe and verify.")
-    keys = list(rt.MODELS) if a.models == ["all"] else list(dict.fromkeys(a.models))
-    if any(k not in rt.MODELS for k in keys):
-        parser.error("Use omni, vox, qwen or all.")
     rt.check_system()
+    requested = (
+        list(rt.MODELS)
+        if a.models == ["all"] or (not a.models and a.action in ("verify", "probe"))
+        else a.models
+    )
+    keys = []
+    for name in requested:
+        key = (
+            rt.default_qwen(for_setup=a.action == "setup")
+            if name == "qwen"
+            else "qwen"
+            if name == "qwen-cpu" and not rt.MLX
+            else name
+        )
+        if not rt.allowed(key):
+            parser.error(
+                "Qwen CUDA requires a compatible Windows NVIDIA GPU."
+                if key == rt.QWEN_GPU
+                else "Use omni, vox, qwen or all. qwen-cpu is for Windows and Linux."
+            )
+        if key not in keys:
+            keys.append(key)
     os.umask(0o077)
     os.chdir(ROOT)
     if a.action == "doctor":
@@ -48,7 +69,9 @@ def main():
             round(shutil.disk_usage(ROOT).free / 1e9, 1),
         )
         print("Models run sequentially. 10 GB of memory does not guarantee compatibility.")
-        for key in ["studio", *rt.MODELS]:
+        if rt.OS == "windows":
+            print(rt.nvidia.status()["message"])
+        for key in ["studio", *rt.MODELS, *([rt.QWEN_GPU] if rt.gpu_available() else [])]:
             print(
                 key,
                 "ready"
@@ -71,7 +94,7 @@ def main():
     if a.action == "setup":
         with rt.session_lock(rt.STORE):
             for k in keys:
-                print("Preparing", rt.MODELS[k], flush=True)
+                print("Preparing", rt.label(k), flush=True)
                 rt.setup_model(k, packages_only=a.packages_only)
         print("Start the studio with uv run studio.py")
         return 0

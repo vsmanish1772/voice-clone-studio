@@ -229,11 +229,29 @@ function show(p) {
     results();
   } else if (p !== 'prompter') lists();
 }
+let qwenVariant = '';
+function syncQwen() {
+  const info = state.engines.qwen;
+  if (!info.profiles) {
+    qwenVariant = 'qwen';
+    return;
+  }
+  if (!qwenVariant) {
+    try {
+      qwenVariant = localStorage.getItem('vcs-qwen-device') || '';
+    } catch {}
+  }
+  if (!info.profiles[qwenVariant]) qwenVariant = info.default;
+  const variant = info.profiles[qwenVariant];
+  models.qwen[1] = variant.detail;
+  state.models.qwen = variant.ready;
+}
 const activeKeys = () => keys.filter((k) => selected.has(k) && !disabled(k));
 const disabled = (k) => !state.models[k] || (k === 'qwen' && $('lang').value === 'hi');
 function controls() {
   const text = $('script').value.trim(),
     n = activeKeys().length;
+  $('stopStudio').disabled = !!state.active || !!state.setup?.busy || busy || $('pmNext').disabled;
   $('count').textContent = $('script').value.length + ' / 500';
   $('estimate').textContent = text ? '≈ ' + Math.ceil(text.split(/\s+/).length / 2.5) + ' sec' : '';
   $('options').disabled = !keys.some((k) => state.models[k]);
@@ -253,7 +271,7 @@ function controls() {
       ? 'Generate ' + n + (n === 1 ? ' take' : ' takes')
       : 'Choose models';
   $('reason').textContent = state.setup?.busy
-    ? 'Installing one model at a time. Keep the terminal open.'
+    ? 'Installing one model at a time. Keep the studio running.'
     : !keys.some((k) => state.models[k])
       ? 'Install a model below to get started.'
       : state.active
@@ -340,6 +358,11 @@ function openRef(r, clear = false) {
 function openJob(j) {
   if (ref?.id !== j.ref) $('consent').checked = false;
   job = j;
+  const profile = j.takes.qwen?.variant || 'qwen';
+  if (j.takes.qwen && state.engines?.qwen?.profiles?.[profile]?.ready) {
+    qwenVariant = profile;
+    syncQwen();
+  }
   blind = false;
   order = [];
   ref = {
@@ -403,7 +426,13 @@ function results() {
   const rows = order.length ? [...order, ...list.filter((k) => !order.includes(k))] : list;
   rows.forEach((k, i) => {
     const t = takes[k],
-      [model, detail, tint] = models[k];
+      [model, currentDetail, tint] = models[k];
+    const detail =
+      k === 'qwen' && t
+        ? t.variant === 'qwen-cuda'
+          ? '1.7B Base · NVIDIA'
+          : state.engines.qwen.detail
+        : currentDetail;
     const letter = String.fromCharCode(65 + i);
     const name = blind ? 'Take ' + letter : model,
       color = blind ? '#5148df' : tint;
@@ -424,10 +453,44 @@ function results() {
       caption +
       '</small></div></div>';
     if (!t) {
-      const info = state.engines?.[k],
+      const engine = state.engines?.[k],
         setup = state.setup;
-      const installing = setup?.busy && setup.key === k;
-      const failed = setup?.error && setup.key === k;
+      const runner = k === 'qwen' ? qwenVariant : k;
+      const info = engine?.profiles ? { ...engine, ...engine.profiles[runner] } : engine;
+      const installing = setup?.busy && setup.key === runner;
+      const failed = setup?.error && setup.key === runner;
+      if (engine?.profiles) {
+        const select = document.createElement('select');
+        select.id = 'qwenVariant';
+        select.setAttribute('aria-label', 'Qwen model and device');
+        select.disabled = !!state.active || setup.busy;
+        for (const [id, version] of Object.entries(engine.profiles)) {
+          select.add(new Option(version.detail + (version.ready ? ' · Installed' : ''), id));
+        }
+        select.value = runner;
+        select.onchange = () => {
+          qwenVariant = select.value;
+          try {
+            localStorage.setItem('vcs-qwen-device', qwenVariant);
+          } catch {}
+          syncQwen();
+          selected.add('qwen');
+          results();
+        };
+        const picker = document.createElement('div');
+        picker.className = 'gpuChoice';
+        const note = document.createElement('small');
+        note.textContent = engine.hint;
+        picker.append(select, note);
+        row.querySelector('.name small').hidden = true;
+        row.append(picker);
+      } else if (engine?.hint) {
+        const hint = document.createElement('small');
+        hint.textContent = engine.hint;
+        hint.className = 'gpuChoice';
+        row.append(hint);
+      }
+
       const enabled = activeKeys().includes(k);
       const msg = installing
         ? setup.message
@@ -468,15 +531,18 @@ function results() {
               note +
                 'Download ' +
                 model +
+                (engine.profiles ? ' ' + info.detail : '') +
                 ' from Hugging Face (' +
                 info.size +
-                ' GB) and install its isolated Python packages?',
+                (runner === 'qwen-cuda'
+                  ? ' GB) plus CUDA-enabled PyTorch (about 2 GB) and other packages? Allow 15 GB free disk.'
+                  : ' GB) and install its isolated Python packages?'),
             )
           )
             return;
           button.disabled = true;
           try {
-            await request('/install', { key: k });
+            await request('/install', { key: runner });
             selected.add(k);
           } finally {
             await refresh();
@@ -662,6 +728,7 @@ async function refresh() {
     const before = JSON.stringify([state.models, state.setup, state.active]);
     state = await request('/state');
     for (const k of keys) models[k][1] = state.engines[k].detail;
+    syncQwen();
     $('connection').textContent = state.active
       ? 'Generating locally'
       : state.setup.busy
@@ -695,6 +762,7 @@ async function refresh() {
 async function upload(files) {
   if (!files.length || busy || $('pmNext').disabled) return;
   busy = true;
+  controls();
   try {
     await persist();
     const added = [],
@@ -741,6 +809,20 @@ document.querySelectorAll('nav button').forEach(
     })),
 );
 document.querySelectorAll('[data-import]').forEach((btn) => (btn.onclick = () => $('files').click()));
+$('stopStudio').onclick = attempt(async () => {
+  if (
+    busy ||
+    $('pmNext').disabled ||
+    !confirm('Stop the local studio? Saved recordings and comparisons stay on this computer.')
+  )
+    return;
+  await persist();
+  await request('/shutdown', { stop: true });
+  clearTimeout(timer);
+  halt();
+  document.body.innerHTML =
+    '<main class="wrap"><div class="heading"><div><h1>Studio stopped</h1><p>You can close this tab. Open Start Studio to return to your recordings.</p></div></div></main>';
+});
 $('capture').onclick = attempt(async () => {
   await persist();
   show('prompter');
@@ -836,6 +918,7 @@ $('generate').onclick = attempt(async () => {
       ref: ref.id,
       lang: $('lang').value,
       models: activeKeys(),
+      qwen_variant: qwenVariant,
       start: ref.start,
       end: ref.end,
       transcript: ref.transcript,
@@ -883,12 +966,20 @@ function initPrompter() {
     raf = 0,
     active = -1,
     scale = 1;
+  readings.push([
+    '08-Free',
+    'Your own words',
+    'Free recording',
+    145,
+    'Speak naturally in a quiet room. You can transcribe the take after saving.',
+    ['Tell a short story in your own words.', 'Aim for 8–15 seconds of clear speech.'],
+  ]);
   const note = 'The optional pace guide starts after a silent three-second count.';
   try {
     recorded = new Set(JSON.parse(localStorage.getItem('vcs-takes-v1') || '[]'));
   } catch {}
   function menu() {
-    el('Progress').textContent = recorded.size + ' / 7 recorded';
+    el('Progress').textContent = recorded.size + ' / ' + readings.length + ' recorded';
     el('List').replaceChildren();
     readings.forEach(([name, title, tag], i) => {
       const b = document.createElement('button'),
@@ -941,7 +1032,10 @@ function initPrompter() {
     el('Style').textContent = title;
     el('Direction').textContent = tip;
     el('Done').checked = recorded.has(i);
-    el('Status').textContent = note;
+    const free = name === '08-Free';
+    el('Tools').hidden = free;
+    el('Copy').hidden = free;
+    el('Status').textContent = free ? 'The microphone stops automatically after 30 seconds.' : note;
     el('Next').textContent = i === readings.length - 1 ? 'Back to 01' : 'Next take →';
     panel.replaceChildren(
       ...lines.map((line) => {
@@ -1010,7 +1104,13 @@ function initPrompter() {
   document.addEventListener('keydown', (e) => {
     if (!visible() || e.target.matches('input,textarea,select')) return;
     if (e.key === 'Escape') focus(false);
-    if (e.code === 'Space' && !e.repeat && !mic.blocked() && !e.target.matches('button,a,audio')) {
+    if (
+      readings[index][0] !== '08-Free' &&
+      e.code === 'Space' &&
+      !e.repeat &&
+      !mic.blocked() &&
+      !e.target.matches('button,a,audio')
+    ) {
       e.preventDefault();
       play();
     }
@@ -1068,10 +1168,25 @@ function initPrompter() {
         .querySelectorAll('nav button,#pmList button,#pmNext,#pmDone')
         .forEach((b) => (b.disabled = locked));
       for (const key of ['Speed', 'Start', 'Reset']) el(key).disabled = busy;
+      $('stopStudio').disabled = locked || !!state.active || !!state.setup?.busy;
     },
     done: () => {
       el('Done').checked = true;
       el('Done').onchange();
+    },
+    use: (take) => {
+      const saved = state.refs.find((item) => item.id === take.id);
+      if (!saved) {
+        tell('This recording has been removed. Record a new take.');
+        return;
+      }
+      const words = $('script').value;
+      openRef({ ...saved });
+      if (take.script === '08-Free') {
+        $('script').value = words;
+        $('transcript').focus();
+        controls();
+      }
     },
     store: async (file) => {
       const data = await request('/record', file);
@@ -1084,9 +1199,10 @@ function initPrompter() {
         blind = false;
         order = [];
         $('lang').value = 'en';
-        $('script').value = readings[6][5].join(' ');
+        if (data.script !== '08-Free') $('script').value = readings[6][5].join(' ');
         selected = new Set(keys);
       }
+      return data;
     },
   });
   select(0);

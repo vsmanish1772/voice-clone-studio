@@ -74,7 +74,7 @@ def metadata():
         "qwen": "1.7B Base · 8-bit MLX" if rt.MLX else "0.6B Base · CPU",
         "omni": "32 steps · Noncommercial",
     }
-    return {
+    entries = {
         k: dict(
             detail=details[k],
             size=round(sum(f["size"] for f in rt.manifest(k)["files"].values()) / 1e9, 2),
@@ -82,6 +82,19 @@ def metadata():
         )
         for k in MODELS
     }
+    qwen = entries["qwen"]
+    if rt.OS == "windows":
+        qwen["hint"] = rt.nvidia.status()["message"]
+        if rt.gpu_available():
+            profiles = {}
+            for key in (rt.QWEN_GPU, "qwen"):
+                profiles[key] = dict(
+                    detail="1.7B Base · NVIDIA" if key == rt.QWEN_GPU else "0.6B Base · CPU",
+                    size=round(sum(f["size"] for f in rt.manifest(key)["files"].values()) / 1e9, 2),
+                    ready=installed(key),
+                )
+            qwen.update(profiles=profiles, default=rt.default_qwen())
+    return entries
 
 
 def install(key):
@@ -95,7 +108,13 @@ def install(key):
         print("Setup error:", e, file=sys.stderr)
         with LOCK:
             installation.update(
-                error=f"Setup failed. See terminal or retry with uv run studio.py setup {key}"
+                error=(
+                    str(e)
+                    if isinstance(e, RuntimeError)
+                    or (isinstance(e, OSError) and str(e).startswith("Free "))
+                    else "Setup failed. Check your connection and disk space, then retry."
+                    + (" You can also choose 0.6B CPU." if key == rt.QWEN_GPU else "")
+                )
             )
     finally:
         with LOCK:
@@ -197,7 +216,7 @@ def add_ref(filename, body, microphone=False):
     ):
         raise ValueError("Choose an audio file such as M4A, WAV or MP3.")
     take = Path(name).stem
-    if microphone and (take not in SCRIPTS or ext != ".wav"):
+    if microphone and ((take not in SCRIPTS and take != "08-Free") or ext != ".wav"):
         raise ValueError("Select a recording script.")
     check = bool(re.fullmatch(r"07-Real-Check(?: ?[(-]?[0-9]+[)]?)?", take, re.IGNORECASE))
     if check:
@@ -212,7 +231,9 @@ def add_ref(filename, body, microphone=False):
             raise ValueError("Please choose at least 3 seconds of continuous speech.")
         info = dict(
             id=folder.name,
-            name=Path(name).stem[:70] or "My recording",
+            name="Free recording"
+            if microphone and take == "08-Free"
+            else Path(name).stem[:70] or "My recording",
             created=time.time(),
             transcript="",
             start=0,
@@ -223,7 +244,7 @@ def add_ref(filename, body, microphone=False):
             if stats["duration"] > 30:
                 raise ValueError("Record a maximum of 30 seconds.")
             info.update(
-                transcript=SCRIPTS[take],
+                transcript=SCRIPTS.get(take, ""),
                 end=stats["duration"],
                 script=take,
                 purpose="listening" if check else "reference",
@@ -261,7 +282,7 @@ def run(job):
             take["status"] = "running"
             save(folder, job)
             try:
-                if not installed(key):
+                if not installed(take.get("variant", key)):
                     raise RuntimeError("Model files are incomplete. Check setup and try again.")
                 take.update(render(key, job, audio, folder))
             except Exception as exc:
@@ -300,7 +321,13 @@ def start(data):
     if not isinstance(data.get("models"), list) or any(k not in MODELS for k in data["models"]):
         raise ValueError("Unknown model selection.")
     keys = [k for k in MODELS if k in data["models"] and not (lang == "hi" and k == "qwen")]
-    if not keys or not all(installed(k) for k in keys):
+    variants = {k: k for k in keys}
+    if "qwen" in keys:
+        variant = data.get("qwen_variant", "qwen")
+        if variant not in rt.QWEN_KEYS or not rt.allowed(variant):
+            raise ValueError("Choose an available Qwen version.")
+        variants["qwen"] = variant
+    if not keys or not all(installed(k) for k in variants.values()):
         raise ValueError("Select at least one available model.")
     text = clean(data["text"], 500)
     folder = RUNS / uuid.uuid4().hex
@@ -322,7 +349,7 @@ def start(data):
             lang=lang,
             text=text,
             favorite="",
-            takes={k: dict(status="queued") for k in keys},
+            takes={k: dict(status="queued", variant=variants[k]) for k in keys},
         )
         save(folder, job)
     except Exception:
@@ -338,7 +365,7 @@ def api(route, data):
         raise ValueError("Invalid request.")
     if route == "/install":
         key = data["key"]
-        if key not in MODELS or set(data) != {"key"}:
+        if not rt.allowed(key) or set(data) != {"key"}:
             raise ValueError("Unknown setup option.")
         if active or installation["busy"]:
             raise ValueError("Wait for setup or generation to finish.")
@@ -504,16 +531,29 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length <= (limit if self.path in ("/import", "/record") else 16000):
                 raise ValueError("Use a nonempty recording under 64 MB.")
             body = self.rfile.read(length)
-            if self.path in ("/import", "/record"):
-                if len(body) != length:
-                    raise ValueError("Incomplete upload.")
-                result = add_ref(
-                    unquote(self.headers.get("X-Name", "")), body, microphone=self.path == "/record"
-                )
-            else:
-                with LOCK:
+            if len(body) != length:
+                raise ValueError("Incomplete request.")
+            with LOCK:
+                if self.server.stopping:
+                    raise ValueError("The studio is stopping.")
+                if self.path in ("/import", "/record"):
+                    result = add_ref(
+                        unquote(self.headers.get("X-Name", "")),
+                        body,
+                        microphone=self.path == "/record",
+                    )
+                elif self.path == "/shutdown":
+                    if active or installation["busy"] or json.loads(body) != {"stop": True}:
+                        raise ValueError("Finish any installation or comparison before stopping.")
+                    self.server.stopping = True
+                    result = {"stopped": True}
+                else:
                     result = api(self.path, json.loads(body))
-            self.respond(result)
+            try:
+                self.respond(result)
+            finally:
+                if self.path == "/shutdown":
+                    self.server.shutdown()
         except (ValueError, KeyError, TypeError, OSError, subprocess.TimeoutExpired) as exc:
             self.respond(dict(error=str(exc)), status=400)
 
@@ -532,6 +572,7 @@ def setup():
 
 def create_server(port):
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.stopping = False
     server.host = f"127.0.0.1:{server.server_port}"
     server.url = "http://" + server.host
     server.token = secrets.token_urlsafe(32)

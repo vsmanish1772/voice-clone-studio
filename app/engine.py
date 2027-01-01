@@ -1,12 +1,8 @@
 """One isolated process per take. Keep recordings and scripts out of the argument list."""
 
-import json
-import os
 import re
-import subprocess
 import time
 import wave
-from pathlib import Path
 
 import numpy as np
 import runtime as rt
@@ -27,40 +23,13 @@ def measure(path):
     )
 
 
-def worker(key, params, log=None):
-    env = {
-        **os.environ,
-        "HF_HUB_OFFLINE": "1",
-        "TRANSFORMERS_OFFLINE": "1",
-        "HF_HUB_DISABLE_TELEMETRY": "1",
-        "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",
-        "HF_HOME": str(rt.STORE / "hf"),
-        "TOKENIZERS_PARALLELISM": "false",
-        "PYTORCH_ENABLE_MPS_FALLBACK": "1",
-    }
-    for name in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_TOKEN_PATH", "PYTHONPATH", "PYTHONHOME"):
-        env.pop(name, None)
-    params.update(key=key, model=str(rt.model_path(key)), mlx=rt.MLX and key != "omni")
-    cmd = [str(rt.python(key)), "-I", "-X", "utf8", str(Path(__file__).with_name("worker.py"))]
-    if rt.MLX and Path("/usr/bin/sandbox-exec").is_file():
-        cmd = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)", *cmd]
-    return subprocess.run(
-        cmd,
-        input=json.dumps(params).encode(),
-        env=env,
-        cwd=rt.STORE,
-        stdout=log,
-        stderr=subprocess.STDOUT,
-        timeout=1800,
-    )
-
-
 def render(key, job, audio, folder):
     if key == "vox" and not rt.MLX:
         # The official VoxCPM2 audio VAE uses a PyTorch checkpoint.
         name = "audiovae.pth"
         if not rt.verify(rt.model_path(key) / name, rt.manifest(key)["files"][name]):
             raise ValueError("Audio VAE did not pass verification. Run uv run studio.py setup vox.")
+    runner = job["takes"][key].get("variant", key) if key == "qwen" else key
     output = folder / (key + ".wav")
     params = dict(
         text=job["text"],
@@ -72,10 +41,14 @@ def render(key, job, audio, folder):
     start = time.monotonic()
     path = folder / (key + ".log")
     with path.open("wb") as log:
-        result = worker(key, params, log)
+        result = rt.worker(runner, params, log)
     wall = time.monotonic() - start
     report = path.read_text(encoding="utf-8", errors="replace")
     if result.returncode or not output.exists():
+        if runner == rt.QWEN_GPU:
+            raise RuntimeError(
+                f"NVIDIA generation failed. Free GPU memory or choose Qwen 0.6B CPU in New comparison. See Comparisons/{folder.name}/{key}.log."
+            )
         raise RuntimeError(
             f"Generation failed. See Comparisons/{folder.name}/{key}.log in your studio data folder."
         )
@@ -92,6 +65,6 @@ if __name__ == "__main__":
     import sys
 
     for key in sys.argv[1:]:
-        if key not in rt.MODELS:
+        if not rt.allowed(key):
             sys.exit("Unknown model")
-        worker(key, dict(probe=True)).check_returncode()
+        rt.worker(key, dict(probe=True)).check_returncode()

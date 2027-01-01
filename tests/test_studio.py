@@ -141,9 +141,10 @@ class StudioTests(unittest.TestCase):
         original_get = server.Handler.do_GET
 
         def observe(handler):
+            result = original_get(handler)
             if handler.path == "/state?ready" and handler.authorized():
                 ready.set()
-            return original_get(handler)
+            return result
 
         # Inject an assertion only into this temporary copy served during the test.
         mime, source = server.static["/lab.js"]
@@ -197,6 +198,99 @@ class StudioTests(unittest.TestCase):
                 httpd.shutdown()
                 thread.join()
 
+    def test_nvidia_selection(self):
+        rt = server.rt
+        choose = rt.nvidia.choose
+        self.assertIsNone(choose(12090, [(0, (8, 6), 8192)])["index"])
+        self.assertIsNone(choose(13000, [])["index"])
+        self.assertIsNone(choose(13000, [(0, (7, 0), 16384), (1, (8, 6), 4096)])["index"])
+        self.assertFalse(choose(13000, [(0, (7, 5), 6144)])["recommended"])
+        good = choose(13000, [(0, (8, 6), 8192), (1, (8, 9), 12288)])
+        self.assertEqual(good["index"], 1)
+        self.assertTrue(good["recommended"])
+        with (
+            patch.object(rt, "OS", "windows"),
+            patch.object(rt, "MLX", False),
+            patch.object(rt.nvidia, "status", return_value=good),
+            patch.object(rt, "installed", return_value=False),
+            patch.object(rt, "packages_ready", return_value=False),
+            patch.object(server, "installed", return_value=False),
+        ):
+            self.assertEqual(rt.default_qwen(for_setup=True), "qwen-cuda")
+            self.assertNotEqual(rt.venv("qwen-cuda"), rt.venv("qwen"))
+            self.assertNotEqual(rt.model_path("qwen-cuda"), rt.model_path("qwen"))
+            profile = server.metadata()["qwen"]
+            self.assertEqual(profile["default"], "qwen-cuda")
+            self.assertEqual(profile["profiles"]["qwen-cuda"]["size"], 4.54)
+            self.assertTrue(rt.manifest("qwen-cuda")["repo"].endswith("-1.7B-Base"))
+            self.assertIn("cu130", rt.lockfile("qwen-cuda").read_text())
+            with patch.object(rt.subprocess, "run") as process:
+                rt.worker("qwen-cuda", {"probe": True})
+                params = json.loads(process.call_args.kwargs["input"])
+                self.assertEqual(params["gpu_index"], 1)
+                self.assertEqual(params["key"], "qwen")
+                self.assertEqual(params["model"], str(rt.model_path("qwen-cuda")))
+                self.assertEqual(process.call_args.kwargs["env"]["HF_HUB_OFFLINE"], "1")
+                rt.worker("qwen", {"probe": True})
+                self.assertIsNone(json.loads(process.call_args.kwargs["input"])["gpu_index"])
+            with (
+                patch.object(rt, "packages_ready", return_value=True),
+                patch.object(rt, "setup_env"),
+                patch.object(rt, "worker") as probe,
+                patch.object(rt, "fetch") as fetch,
+            ):
+                probe.return_value.returncode = 1
+                with self.assertRaisesRegex(RuntimeError, "CUDA test failed"):
+                    rt.setup_model("qwen-cuda", lambda message: None)
+                fetch.assert_not_called()
+        with (
+            patch.object(rt, "OS", "windows"),
+            patch.object(rt, "MLX", False),
+            patch.object(rt.nvidia, "status", return_value=choose(13000, [])),
+        ):
+            self.assertEqual(rt.default_qwen(for_setup=True), "qwen")
+            self.assertNotIn("profiles", server.metadata()["qwen"])
+            with self.assertRaises(ValueError):
+                server.api("/install", {"key": "qwen-cuda"})
+
+    def test_free_recording_and_qwen(self):
+        source = server.HOME / "sample.wav"
+        subprocess.run(
+            [server.FFMPEG, "-v", "error", "-f", "lavfi", "-i", "sine=duration=4", str(source)],
+            check=True,
+        )
+        ref = server.add_ref("08-Free.wav", source.read_bytes(), microphone=True)
+        self.assertEqual(ref["transcript"], "")
+        data = dict(
+            ref=ref["id"],
+            lang="en",
+            models=["qwen"],
+            consent=True,
+            text="Example",
+            qwen_variant="qwen-cuda",
+        )
+        with self.assertRaises(ValueError):
+            server.api("/compare", data)
+        server.api("/recording", dict(ref, transcript="Test tone"))
+        with patch.object(server.rt, "gpu_available", return_value=False):
+            with self.assertRaisesRegex(ValueError, "Qwen version"):
+                server.api("/compare", data)
+        with (
+            patch.object(server.rt, "gpu_available", return_value=True),
+            patch.object(server, "installed", side_effect=lambda k: k == "qwen-cuda"),
+            patch.object(server, "render", return_value=dict(status="ready")) as render,
+        ):
+            job = server.api("/compare", data)
+            for _ in range(200):
+                if not server.active:
+                    break
+                time.sleep(0.01)
+            self.assertFalse(server.active)
+            self.assertEqual(render.call_count, 1)
+            self.assertEqual(
+                server.read(server.RUNS / job["id"])["takes"]["qwen"]["variant"], "qwen-cuda"
+            )
+
     def test_session_lock(self):
         with server.rt.session_lock(server.HOME):
             with self.assertRaises(RuntimeError):
@@ -245,6 +339,11 @@ class StudioTests(unittest.TestCase):
                 )
                 self.assertEqual((status, body), (206, b"23"))
                 self.assertEqual(headers["Content-Range"], "bytes 1-2/5")
+                self.assertEqual(call("/shutdown", auth, '{"stop":true}')[0], 403)
+                post = {**auth, "X-Voice-Studio": "1"}
+                with patch.object(server, "active", "busy"):
+                    self.assertEqual(call("/shutdown", post, '{"stop":true}')[0], 400)
+                self.assertEqual(call("/shutdown", post, '{"stop":true}')[0], 200)
             finally:
                 httpd.shutdown()
                 thread.join()

@@ -1298,3 +1298,90 @@ body.pmFocus #pmRead {
     padding: 0 9px;
   }
 }
+
+.gpuChoice {
+  display: grid;
+  gap: 4px;
+  max-width: 275px;
+  min-width: 0;
+}
+.gpuChoice select {
+  max-width: 100%;
+}
+.gpuChoice small {
+  font-size: 11px;
+}
+@media (max-width: 900px) {
+  #results .row:has(.gpuChoice) {
+    flex-wrap: wrap;
+  }
+  .gpuChoice {
+    order: 3;
+    flex: 1 0 100%;
+    max-width: 100%;
+  }
+}
+
+#micActions {
+  margin-top: 12px;
+  gap: 8px;
+}
+#micActions #micSave {
+  margin-left: auto;
+  background: #404251;
+  color: white;
+}
+#micUse {
+  background: #a3f1d3;
+  color: #13261e;
+}
+#micActions #micSave:hover {
+  background: #555971;
+}
+#micUse:hover {
+  background: #c2f9e6;
+}
+#micActions button:disabled {
+  cursor: default;
+}
+#micBox:has(#micActions:not([hidden])) #micGauge {
+  display: none;
+}
+#micActions #micDiscard:hover {
+  color: white;
+  background: #843545;
+}
+@media (max-width: 600px) {
+  #micActions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  #micActions #micSave {
+    margin: 0;
+  }
+  #micActions button {
+    font-size: 12px;
+    padding: 9px 5px;
+  }
+  #micReview #micAudio {
+    min-width: 155px;
+  }
+  #micReview #micFile {
+    font-size: 12px;
+    padding: 8px;
+  }
+}
+
+footer {
+  flex-wrap: wrap;
+}
+#stopStudio {
+  padding: 5px 9px;
+  font-size: 12px;
+}
+#pmBoard:has(#micActions:not([hidden])) #pmRead {
+  height: clamp(165px, 26vh, 300px);
+}
+body.pmFocus #pmBoard:has(#micActions:not([hidden])) {
+  overflow: auto;
+}

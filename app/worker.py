@@ -88,12 +88,29 @@ def generate(job):
     if key == "qwen":
         from qwen_tts import Qwen3TTSModel
 
+        index = job.get("gpu_index")
+        device, dtype = "cpu", torch.float32
+        if index is not None:
+            if not torch.cuda.is_available() or index >= torch.cuda.device_count():
+                raise RuntimeError("The selected NVIDIA device is unavailable.")
+            torch.cuda.set_device(index)
+            device = f"cuda:{index}"
+            dtype = (
+                torch.bfloat16
+                if torch.cuda.is_bf16_supported(including_emulation=False)
+                else torch.float16
+            )
+            if probe:
+                # Verify compiled kernels, not just driver enumeration.
+                mat = torch.ones((32, 32), device=device, dtype=dtype)
+                if (mat @ mat)[0, 0].item() != 32:
+                    raise RuntimeError("CUDA matrix check failed.")
         if probe:
             return
         model = Qwen3TTSModel.from_pretrained(
             path,
-            device_map="cpu",
-            dtype=torch.float32,
+            device_map=device,
+            dtype=dtype,
             attn_implementation="sdpa",
             local_files_only=True,
         )

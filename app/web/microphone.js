@@ -33,7 +33,8 @@ function voiceRecorder(host) {
     save = el('Save'),
     audio = el('Audio'),
     device = el('Device');
-  const integrated = !!host.store;
+  const use = el('Use');
+  const free = () => host.name() === '08-Free';
   let live = null,
     waiting = false,
     draft = null,
@@ -47,11 +48,11 @@ function voiceRecorder(host) {
   };
   const idle = () =>
     note(
-      integrated
-        ? host.name() === '07-Real-Check'
-          ? 'Listening check only. Saved separately from your voice references.'
-          : 'Three-second count-in. Save the WAV and script locally after playback.'
-        : 'Three-second count-in. Save a WAV to your computer after playback.',
+      host.name() === '07-Real-Check'
+        ? 'For listening only. This take stays separate from your voice references.'
+        : free()
+          ? 'Speak for 3–30 seconds after the countdown. Add the exact words on the Compare page.'
+          : 'Recording starts after a three-second countdown. Press Stop when you finish.',
     );
   const clock = (seconds) =>
     (el('Clock').textContent = '0:' + String(Math.floor(seconds)).padStart(2, '0') + ' / 0:30');
@@ -59,23 +60,24 @@ function voiceRecorder(host) {
     const busy = !!live || waiting || saving;
     host.lock(busy || !!draft, busy);
     el('Box').classList.toggle('live', !!live);
+    const previewing = !!draft || !!saved;
+    const invalid = !!draft && (draft.duration < 3 || draft.max < 0.001);
+    btn.hidden = previewing;
     btn.disabled = saving;
-    el('Action').textContent = waiting
-      ? 'Cancel'
-      : live
-        ? live.started
-          ? 'Stop'
-          : 'Cancel'
-        : draft || saved
-          ? 'Retake'
-          : 'Record take';
+    el('Action').textContent = waiting || (live && !live.started) ? 'Cancel' : live ? 'Stop' : 'Record';
     device.disabled = busy;
     el('Review').hidden = !url;
-    el('Discard').hidden = !draft || saving;
+    el('Actions').hidden = !previewing;
+    el('Discard').hidden = !draft;
+    el('Discard').disabled = saving;
+    el('Redo').disabled = saving;
+    el('Redo').textContent = saved ? 'Record another' : 'Redo';
     save.hidden = !draft;
-    save.disabled = saving || (integrated && draft?.duration < 3);
-    save.textContent = saving ? 'Saving…' : integrated ? 'Save take' : 'Save WAV';
-    el('File').hidden = !integrated && !!draft;
+    save.disabled = saving || invalid;
+    save.textContent = saving ? 'Saving…' : 'Save take';
+    use.hidden = host.name() === '07-Real-Check';
+    use.disabled = saving || invalid;
+    use.textContent = saved ? 'Use in comparison →' : 'Save & compare →';
   }
   function resetPreview() {
     audio.pause();
@@ -114,6 +116,7 @@ function voiceRecorder(host) {
   }
   function release(run) {
     clearTimeout(run.timeout);
+    clearInterval(run.countdown);
     run.stream?.getTracks().forEach((t) => t.stop());
     if (run.node?.port) {
       run.node.port.onmessage = null;
@@ -156,6 +159,7 @@ function voiceRecorder(host) {
     if (now < run.begin) return;
     if (!run.started) {
       run.started = true;
+      clearInterval(run.countdown);
       update();
       note('Recording · Press Stop when you finish. The microphone stops at 30 seconds.');
     }
@@ -224,9 +228,7 @@ function voiceRecorder(host) {
       run.rate = ctx.sampleRate;
       run.source = ctx.createMediaStreamSource(run.stream);
       if (ctx.audioWorklet) {
-        const src = integrated
-          ? '/capture.js'
-          : URL.createObjectURL(new Blob([window.offlineCapture], { type: 'text/javascript' }));
+        const src = '/capture.js';
         try {
           await ctx.audioWorklet.addModule(src);
           run.node = new AudioWorkletNode(ctx, 'voice-capture', {
@@ -236,8 +238,6 @@ function voiceRecorder(host) {
           run.node.port.onmessage = (e) => collect(run, e.data);
         } catch {
           /* Some local-file browsers block worklet modules. */
-        } finally {
-          if (!integrated) URL.revokeObjectURL(src);
         }
       }
       if (!run.node) {
@@ -258,13 +258,21 @@ function voiceRecorder(host) {
       run.source.connect(run.node);
       run.node.connect(ctx.destination);
       // Start buffering half a second before the first highlighted line.
-      run.begin = performance.now() + 2500;
+      run.begin = performance.now() + (free() ? 3000 : 2500);
       run.timeout = setTimeout(() => {
         if (live === run) finish(run.samples ? null : 'No audio arrived. Check the input device.');
       }, 33500);
-      host.play();
+      if (!free()) host.play();
       update();
-      note('Get ready · ' + (track.label || 'Microphone') + ' · Speak when the first line lights up.');
+      const count = () =>
+        note(
+          'Get ready · ' +
+            Math.max(1, Math.ceil((run.begin + (free() ? 0 : 500) - performance.now()) / 1000)) +
+            ' · ' +
+            (track.label || 'Microphone'),
+        );
+      count();
+      run.countdown = setInterval(count, 200);
     } catch (e) {
       if (id !== generation) {
         release(run);
@@ -283,42 +291,34 @@ function voiceRecorder(host) {
     else start();
   };
   el('Discard').onclick = resetPreview;
-  save.onclick = async () => {
-    if (!draft || saving) return;
+  el('Redo').onclick = start;
+  async function storeTake(compare) {
+    if (saving) return;
+    if (saved && compare) return host.use(saved);
+    if (!draft || save.disabled) return;
     const take = draft;
     saving = true;
+    audio.pause();
     update();
     try {
-      if (integrated)
-        await host.store(new File([take.blob], take.name + '.wav', { type: 'audio/wav' }));
-      else if (window.showSaveFilePicker) {
-        const handle = await window.showSaveFilePicker({
-          suggestedName: take.name + '.wav',
-          types: [{ description: 'WAV recording', accept: { 'audio/wav': ['.wav'] } }],
-        });
-        const file = await handle.createWritable();
-        await file.write(take.blob);
-        await file.close();
-      } else el('File').click();
+      saved = await host.store(new File([take.blob], take.name + '.wav', { type: 'audio/wav' }));
       draft = null;
-      saved = true;
       host.done();
       note(
-        integrated
-          ? take.name === '07-Real-Check'
-            ? 'Saved in ListeningChecks. Excluded from cloning.'
-            : 'Saved to Recordings. Check the draft transcript before comparing.'
-          : 'WAV export requested. Check your chosen folder or Downloads before leaving.',
+        take.name === '07-Real-Check'
+          ? 'Saved for listening only. Find it under Recordings.'
+          : 'Saved locally. Use this take in Compare or record another.',
       );
     } catch (e) {
-      if (e.name !== 'AbortError')
-        note('Could not save. Your preview is still here. Use Download WAV to keep a copy.', true);
-      el('File').hidden = false;
+      note('Could not save. ' + e.message + ' Your preview is still available.', true);
     } finally {
       saving = false;
       update();
     }
-  };
+    if (saved && compare) host.use(saved);
+  }
+  save.onclick = () => storeTake(false);
+  use.onclick = () => storeTake(true);
   window.addEventListener('beforeunload', (e) => {
     if (draft || saving || live) {
       e.preventDefault();

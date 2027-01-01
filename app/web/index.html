@@ -151,7 +151,7 @@
         <div class="heading">
           <div>
             <h1>Recording scripts</h1>
-            <p>Press Record take, wait for the first highlight, then read the script aloud.</p>
+            <p>Choose a script or speak freely. Press Record, then Stop to review your take.</p>
           </div>
           <button class="outline" id="pmHelp">Recording tips</button>
         </div>
@@ -165,7 +165,7 @@
           <article class="pmMenu">
             <div id="pmTop"><strong>Take list</strong><small id="pmProgress"></small></div>
             <div id="pmList"></div>
-            <div class="pmFoot">Short on time? Record 01–03, then 07 for a listening check.</div>
+            <div class="pmFoot">Start with 01 for a guided take or 08 for your own words.</div>
           </article>
           <div class="pmBody">
             <div id="pmBoard">
@@ -178,7 +178,7 @@
                 </div>
               </div>
               <div id="pmRead"></div>
-              <div class="pmBar pmTools">
+              <div class="pmBar pmTools" id="pmTools">
                 <div>
                   <button id="pmStart">▶ Start guide</button
                   ><button id="pmReset" aria-label="Reset guide" title="Reset">↺</button>
@@ -197,19 +197,23 @@
               <div id="micBox">
                 <div class="micRow">
                   <button id="micRecord" type="button">
-                    <span id="micDot"></span><span id="micAction">Record take</span>
+                    <span id="micDot"></span><span id="micAction">Record</span>
                   </button>
                   <select id="micDevice" aria-label="Microphone">
                     <option value="">Default microphone</option>
                   </select>
                   <span id="micGauge" aria-hidden="true"><span id="micLevel"></span></span>
                   <span id="micClock">0:00 / 0:30</span>
-                  <button id="micSave" type="button" hidden>Save take</button>
                 </div>
                 <div class="micRow" id="micReview" hidden>
                   <audio controls id="micAudio" preload="metadata" aria-label="Review take"></audio>
                   <a id="micFile" download>Download WAV</a>
+                </div>
+                <div class="micRow" id="micActions" hidden>
                   <button type="button" id="micDiscard">Discard</button>
+                  <button type="button" id="micRedo">Redo</button>
+                  <button id="micSave" type="button">Save take</button>
+                  <button id="micUse" type="button">Save &amp; compare →</button>
                 </div>
                 <div id="micMessage" role="status"></div>
               </div>
@@ -227,13 +231,15 @@
           </div>
         </div>
         <div class="pmGuide">
-          <strong>After recording</strong> Saved takes appear in Recordings. Check the transcript before
-          generating. Use the same test script for every comparison. Keep 07 separate so you can compare
-          the generated line against your own reading.
+          <strong>After recording</strong> Save &amp; compare opens the take in Compare. Check the
+          transcript before generating. Redo keeps previously saved takes in Recordings. Use the same
+          test script for every comparison. Keep 07 separate so you can compare the generated line
+          against your own reading.
         </div>
       </section>
       <footer>
         <b data-icon="lock"></b>Audio stays on this computer · Label shared clips as AI-generated
+        <button type="button" class="text" id="stopStudio">Stop studio</button>
       </footer>
     </main>
     <input id="files" type="file" accept="audio/*,.m4a,.wav,.mp3,.caf,.aiff,.flac" multiple hidden />

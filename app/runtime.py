@@ -12,11 +12,43 @@ import time
 import urllib.request
 from pathlib import Path
 
+import nvidia
+
 ROOT = Path(__file__).resolve().parents[1]
 STORE = ROOT / ".runtime"
 MODELS = {"vox": "VoxCPM2", "qwen": "Qwen3-TTS", "omni": "OmniVoice"}
 OS = {"darwin": "mac", "win32": "windows", "linux": "linux"}.get(sys.platform, "unknown")
 MLX = OS == "mac"
+QWEN_GPU = "qwen-cuda"
+QWEN_KEYS = ("qwen", QWEN_GPU)
+
+
+def gpu_available():
+    return OS == "windows" and nvidia.status()["index"] is not None
+
+
+def default_qwen(for_setup=False):
+    if not gpu_available():
+        return "qwen"
+    if for_setup:
+        return QWEN_GPU if nvidia.status()["recommended"] else "qwen"
+    if installed(QWEN_GPU):
+        return QWEN_GPU
+    if installed("qwen"):
+        return "qwen"
+    if packages_ready(QWEN_GPU):
+        return QWEN_GPU
+    if packages_ready("qwen"):
+        return "qwen"
+    return QWEN_GPU if nvidia.status()["recommended"] else "qwen"
+
+
+def allowed(key):
+    return key in MODELS or (key == QWEN_GPU and gpu_available())
+
+
+def label(key):
+    return "Qwen3-TTS 1.7B · NVIDIA" if key == QWEN_GPU else MODELS[key]
 
 
 def check_system():
@@ -105,7 +137,7 @@ def lockfile(key):
 
 def venv(key):
     pins = lockfile(key).read_bytes()
-    if not MLX and key == "qwen":
+    if not MLX and key in QWEN_KEYS:
         pins += (ROOT / "locks/sox.txt").read_bytes()
     digest = hashlib.sha256(pins).hexdigest()[:12]
     return STORE / "env" / f"{key}-{digest}"
@@ -120,6 +152,8 @@ def packages_ready(key):
 
 
 def installed(key):
+    if key == QWEN_GPU and not gpu_available():
+        return False
     if not packages_ready(key):
         return False
     if key == "studio":
@@ -156,7 +190,7 @@ def setup_env(key, progress=print):
     # The published 12 Hz Qwen package imports the SoX wrapper on startup.
     # Its pure Python sdist needs setuptools and wheel, both in the main lock.
     subprocess.run(pip + [str(lock), "--only-binary", ":all:"], check=True)
-    if not MLX and key == "qwen":
+    if not MLX and key in QWEN_KEYS:
         subprocess.run(pip + [str(ROOT / "locks/sox.txt"), "--no-build-isolation"], check=True)
     (env / ".ready").touch()
 
@@ -223,14 +257,61 @@ def fetch(url, target, spec, progress=print):
     part.replace(target)
 
 
+def worker(key, params, log=None):
+    env = {
+        **os.environ,
+        "HF_HUB_OFFLINE": "1",
+        "TRANSFORMERS_OFFLINE": "1",
+        "HF_HUB_DISABLE_TELEMETRY": "1",
+        "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",
+        "HF_HOME": str(STORE / "hf"),
+        "TOKENIZERS_PARALLELISM": "false",
+        "PYTORCH_ENABLE_MPS_FALLBACK": "1",
+    }
+    for name in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_TOKEN_PATH", "PYTHONPATH", "PYTHONHOME"):
+        env.pop(name, None)
+    if not allowed(key):
+        raise ValueError("Selected backend is unavailable.")
+    params.update(
+        key="qwen" if key == QWEN_GPU else key,
+        model=str(model_path(key)),
+        mlx=MLX and key != "omni",
+        gpu_index=nvidia.status()["index"] if key == QWEN_GPU else None,
+    )
+    cmd = [str(python(key)), "-I", "-X", "utf8", str(Path(__file__).with_name("worker.py"))]
+    if MLX and Path("/usr/bin/sandbox-exec").is_file():
+        cmd = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)", *cmd]
+    return subprocess.run(
+        cmd,
+        input=json.dumps(params).encode(),
+        env=env,
+        cwd=STORE,
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        timeout=1800,
+    )
+
+
 def setup_model(key, progress=print, packages_only=False):
-    if key not in MODELS:
-        raise ValueError("Unknown model")
-    if not MLX and key == "qwen":
+    if not allowed(key):
+        raise ValueError(
+            "No suitable Windows NVIDIA GPU. Choose Qwen 0.6B CPU."
+            if key == QWEN_GPU
+            else "Unknown model"
+        )
+    if key == QWEN_GPU and not packages_ready(key) and shutil.disk_usage(ROOT).free < 15 * 10**9:
+        raise OSError("Free at least 15 GB for NVIDIA setup or choose Qwen 0.6B CPU.")
+    if not MLX and key in QWEN_KEYS:
         progress("Qwen uses an older Transformers release with security advisories. See README.")
     setup_env(key, progress)
     if packages_only:
         return
+    if key == QWEN_GPU:
+        progress("Testing CUDA before downloading the 1.7B weights")
+        if worker(key, dict(probe=True)).returncode:
+            raise RuntimeError(
+                "CUDA test failed. Update your NVIDIA driver or select Qwen 0.6B CPU."
+            )
     doc = manifest(key)
     folder = model_path(key)
     marker = folder / doc["revision"]
@@ -255,4 +336,4 @@ def setup_model(key, progress=print, packages_only=False):
             progress,
         )
     marker.touch()
-    progress(MODELS[key] + " ready")
+    progress(label(key) + " ready")
